@@ -56,8 +56,6 @@ func _ready() -> void:
 		var f := func(t: float) -> int: return int(round(t * 60.0))
 		_ap_timeline = [
 			[f.call(9.0), _ap_ship_command.bind("shield_flare", 95)],
-			[f.call(12.0), _ap_ship_command.bind("toggle_alert", true)],
-			[f.call(15.5), _ap_ship_command.bind("toggle_alert", false)],
 			[f.call(16.5), start_scenario.bind("trade", true)],
 			[f.call(24.5), start_scenario.bind("warp", true)],
 			[f.call(31.0), _ap_ship_command.bind("engage_warp", 7)],
@@ -65,7 +63,8 @@ func _ready() -> void:
 			[f.call(38.0), start_scenario.bind("diagnostics", true)],
 			[f.call(46.0), _ap_ship_command.bind("repair_sparks", 0)],
 			[f.call(49.0), _ap_ship_command.bind("shield_flare", 60)],
-			[f.call(55.0), get_tree().quit],
+			[f.call(52.0), _ap_ship_command.bind("toggle_alert", true)],
+			[f.call(57.0), get_tree().quit],
 		]
 
 func _build_layout() -> void:
