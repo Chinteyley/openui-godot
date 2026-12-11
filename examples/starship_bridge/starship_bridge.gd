@@ -25,12 +25,16 @@ var _stream_chars_per_sec: float = 420.0
 var _last_parse_ms: float = 0.0
 var _scenarios: Dictionary = {}
 
-# Scripted demo timeline (BRIDGE_AUTOPILOT=1); drives the bridge hands-free for captures.
-# Times are in frames so Movie Maker mode (--write-movie) advances deterministically.
+# Scripted demo run (BRIDGE_AUTOPILOT=1) for captures. It drives the bridge through the
+# viewport's real input path (pointer motion, presses, wheel), one step per rendered frame so
+# Movie Maker mode (--write-movie) stays deterministic, and logs every press as
+# "NAME seconds x y" (x, y scaled to a 1920x1080 frame) to BRIDGE_BEATS for the launch film.
 var _autopilot_enabled: bool = false
 var _ap_frame: int = 0
-var _ap_index: int = 0
-var _ap_timeline: Array = []
+var _ap_mouse := Vector2.ZERO
+var _ap_mask: int = 0
+var _ap_beats: FileAccess
+var _scroll: ScrollContainer
 
 func _ready() -> void:
 	_scenarios = MissionScenarios.get_scenarios()
@@ -53,19 +57,10 @@ func _ready() -> void:
 	start_scenario("tactical", true)
 	if OS.get_environment("BRIDGE_AUTOPILOT") == "1":
 		_autopilot_enabled = true
-		var f := func(t: float) -> int: return int(round(t * 60.0))
-		_ap_timeline = [
-			[f.call(9.0), _ap_ship_command.bind("shield_flare", 95)],
-			[f.call(16.5), start_scenario.bind("trade", true)],
-			[f.call(24.5), start_scenario.bind("warp", true)],
-			[f.call(31.0), _ap_ship_command.bind("engage_warp", 7)],
-			[f.call(37.0), _ap_ship_command.bind("drop_warp", 0)],
-			[f.call(38.0), start_scenario.bind("diagnostics", true)],
-			[f.call(46.0), _ap_ship_command.bind("repair_sparks", 0)],
-			[f.call(49.0), _ap_ship_command.bind("shield_flare", 60)],
-			[f.call(52.0), _ap_ship_command.bind("toggle_alert", true)],
-			[f.call(57.0), get_tree().quit],
-		]
+		var beats_path := OS.get_environment("BRIDGE_BEATS")
+		if not beats_path.is_empty():
+			_ap_beats = FileAccess.open(beats_path, FileAccess.WRITE)
+		_run_autopilot()
 
 func _build_layout() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -150,6 +145,7 @@ func _build_layout() -> void:
 	center_vb.add_child(center_hdr)
 
 	var scroll := ScrollContainer.new()
+	_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -314,14 +310,119 @@ func render_partial_ratio(key: String, ratio: float) -> void:
 	_status_label.text = "STREAMING %d%%..." % int(round(ratio * 100.0)) if ratio < 0.999 else "STREAM COMPLETE"
 	_status_label.add_theme_color_override("font_color", OpenUITheme.ACCENT_AMBER if ratio < 0.999 else OpenUITheme.ACCENT_EMERALD)
 
-func _ap_ship_command(cmd: String, val) -> void:
-	_on_openui_action({"type": "ShipCommand", "params": {"command": cmd, "value": val}})
+func _run_autopilot() -> void:
+	_ap_mouse = Vector2(size.x * 0.62, size.y * 0.55)
+	await _ap_wait(6.0)
+	await _ap_click("CARGO", _ap_find_button("2. Cargo Manifest"))
+	await _ap_wait_stream(0.8)
+	await _ap_click("TECH", _ap_find_button("Tech"))
+	await _ap_wait(1.3)
+	await _ap_click("HULL", _ap_find_button("Hull"))
+	await _ap_wait(1.2)
+	await _ap_click("WARP", _ap_find_button("3. Warp Plotter"))
+	await _ap_wait_stream(0.5)
+	await _ap_click("ENGAGE", _ap_find_button("ENGAGE HYPERSPACE WARP"))
+	await _ap_wait(2.6)
+	await _ap_click("ABORT", _ap_find_button("Abort & Drop Sublight"))
+	await _ap_wait(0.9)
+	await _ap_click("TACTICAL", _ap_find_button("1. Tactical Shields"))
+	await _ap_wait_stream(0.6)
+	await _ap_click("RED_ALERT", _ap_find_button("Trigger Red Alert"))
+	await _ap_wait(1.0)
+	await _ap_scroll_to(0.0)
+	await _ap_wait(3.5)
+	if _ap_beats:
+		_ap_beats.close()
+	get_tree().quit()
+
+func _ap_wait(seconds: float) -> void:
+	for i in int(round(seconds * 60.0)):
+		await get_tree().process_frame
+
+func _ap_wait_stream(after: float) -> void:
+	while _streaming:
+		await get_tree().process_frame
+	await _ap_wait(after)
+
+func _ap_find_button(label: String, from: Node = self) -> Button:
+	for child in from.get_children():
+		if child is Button and (child as Button).text == label and (child as Button).is_visible_in_tree():
+			return child
+		var found := _ap_find_button(label, child)
+		if found:
+			return found
+	return null
+
+func _ap_log(beat: String, at: Vector2) -> void:
+	var k := 1920.0 / size.x
+	var line := "%s %.3f %.1f %.1f" % [beat, float(_ap_frame) / 60.0, at.x * k, at.y * k]
+	print("BEAT ", line)
+	if _ap_beats:
+		_ap_beats.store_line(line)
+
+func _ap_send_motion(p: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = p
+	ev.global_position = p
+	ev.relative = p - _ap_mouse
+	ev.button_mask = _ap_mask
+	_ap_mouse = p
+	get_viewport().push_input(ev, true)
+
+func _ap_send_button(index: MouseButton, pressed: bool) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = index
+	ev.pressed = pressed
+	ev.position = _ap_mouse
+	ev.global_position = _ap_mouse
+	if index == MOUSE_BUTTON_LEFT:
+		_ap_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+	ev.button_mask = _ap_mask
+	get_viewport().push_input(ev, true)
+
+func _ap_move_to(target: Vector2, seconds: float) -> void:
+	var from := _ap_mouse
+	var n := maxi(1, int(round(seconds * 60.0)))
+	for i in range(1, n + 1):
+		var p := float(i) / float(n)
+		p = 4.0 * p * p * p if p < 0.5 else 1.0 - pow(-2.0 * p + 2.0, 3.0) / 2.0
+		_ap_send_motion(from.lerp(target, p))
+		await get_tree().process_frame
+
+# Wheel the renderer's scroll area (pointer over it) until scroll_vertical reaches `target_px`.
+func _ap_scroll_to(target_px: float) -> void:
+	var area := _scroll.get_global_rect()
+	if not area.has_point(_ap_mouse):
+		await _ap_move_to(area.get_center(), 0.5)
+	var guard := 0
+	while absf(float(_scroll.scroll_vertical) - target_px) > 4.0 and guard < 90:
+		var down := target_px > float(_scroll.scroll_vertical)
+		var before := _scroll.scroll_vertical
+		_ap_send_button(MOUSE_BUTTON_WHEEL_DOWN if down else MOUSE_BUTTON_WHEEL_UP, true)
+		_ap_send_button(MOUSE_BUTTON_WHEEL_DOWN if down else MOUSE_BUTTON_WHEEL_UP, false)
+		await _ap_wait(2.0 / 60.0)
+		if _scroll.scroll_vertical == before:
+			break
+		guard += 1
+
+func _ap_click(beat: String, target: Control) -> void:
+	if target == null:
+		push_error("autopilot: no button for " + beat)
+		return
+	var area := _scroll.get_global_rect()
+	if _scroll.is_ancestor_of(target) and not area.encloses(target.get_global_rect()):
+		var over := target.get_global_rect().end.y - area.end.y + 24.0
+		await _ap_scroll_to(_scroll.scroll_vertical + maxf(over, 0.0))
+	var at := target.get_global_rect().get_center()
+	await _ap_move_to(at, 0.65)
+	await _ap_wait(0.12)
+	_ap_log(beat, at)
+	_ap_send_button(MOUSE_BUTTON_LEFT, true)
+	await _ap_wait(0.07)
+	_ap_send_button(MOUSE_BUTTON_LEFT, false)
 
 func _process(delta: float) -> void:
 	if _autopilot_enabled:
-		while _ap_index < _ap_timeline.size() and _ap_frame >= _ap_timeline[_ap_index][0]:
-			_ap_timeline[_ap_index][1].call()
-			_ap_index += 1
 		_ap_frame += 1
 	if not _streaming:
 		return
@@ -336,6 +437,7 @@ func _process(delta: float) -> void:
 	var done := _stream_pos >= _stream_full.length()
 	_source_view.text += chunk
 	_source_view.scroll_vertical = _source_view.get_line_count()
+	_status_label.text = "STREAMING %d%%..." % int(100.0 * float(_stream_pos) / float(_stream_full.length()))
 	var t0 := Time.get_ticks_usec()
 	_renderer.push_chunk(chunk, done)
 	_last_parse_ms = float(Time.get_ticks_usec() - t0) / 1000.0
