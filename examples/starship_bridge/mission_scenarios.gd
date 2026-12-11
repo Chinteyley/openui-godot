@@ -10,7 +10,7 @@ static func get_scenarios() -> Dictionary:
 $alertMode = false
 ship = Query("get_ship_status", {}, {hull: 78, shields: 64, credits: 14200, sector: "Kepler-442"})
 applyShields = Mutation("apply_shields", {boost: $shieldBoost, alert: $alertMode})
-root = Stack([header, alertBanner, gauges, powerChart, controlCard, actionRow], "column", 10)
+root = Stack([header, alertBanner, actionRow, gauges, powerChart, controlCard], "column", 10)
 header = Card([CardHeader("Tactical Shield & Reactor Override", "Live OpenUI Lang 1.0 streamed directly into native Godot 4 Controls"), statusTags])
 statusTags = Stack([Tag("SECTOR: " + ship.sector, "cyan"), Tag($alertMode ? "RED ALERT ACTIVE" : "CONDITION NOMINAL", $alertMode ? "red" : "green"), Tag("59/59 CONFORMANT", "violet")], "row", 8)
 alertBanner = Callout($alertMode ? "RED ALERT — WEAPONS HOT" : "Solar Flare Approaching (ETA 42s)", $alertMode ? "All power routed to forward deflectors. Bridge blast shields engaged." : "Boost forward shield harmonics above 80% before coronal wave impact.", $alertMode ? "red" : "amber")

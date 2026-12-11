@@ -328,9 +328,7 @@ func _run_autopilot() -> void:
 	await _ap_click("TACTICAL", _ap_find_button("1. Tactical Shields"))
 	await _ap_wait_stream(0.6)
 	await _ap_click("RED_ALERT", _ap_find_button("Trigger Red Alert"))
-	await _ap_wait(1.0)
-	await _ap_scroll_to(0.0)
-	await _ap_wait(3.5)
+	await _ap_wait(7.0)
 	if _ap_beats:
 		_ap_beats.close()
 	get_tree().quit()
