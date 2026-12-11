@@ -37,6 +37,12 @@ class BarChartControl extends Control:
 			norm_series = series
 		elif series.size() > 0:
 			norm_series = [{"name": "Value", "data": series}]
+		for i in range(norm_series.size()):
+			if typeof(norm_series[i]) != TYPE_DICTIONARY:
+				norm_series[i] = {"name": "S%d" % i, "data": []}
+			elif typeof(norm_series[i].get("data")) != TYPE_ARRAY:
+				norm_series[i] = norm_series[i].duplicate()
+				norm_series[i]["data"] = []
 
 		var max_val: float = 1.0
 		for s in norm_series:
@@ -116,6 +122,12 @@ class LineChartControl extends Control:
 			norm_series = series
 		elif series.size() > 0:
 			norm_series = [{"name": "Series", "data": series}]
+		for i in range(norm_series.size()):
+			if typeof(norm_series[i]) != TYPE_DICTIONARY:
+				norm_series[i] = {"name": "S%d" % i, "data": []}
+			elif typeof(norm_series[i].get("data")) != TYPE_ARRAY:
+				norm_series[i] = norm_series[i].duplicate()
+				norm_series[i]["data"] = []
 
 		var max_val: float = 1.0
 		for s in norm_series:

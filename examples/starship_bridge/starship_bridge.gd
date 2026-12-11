@@ -25,6 +25,13 @@ var _stream_chars_per_sec: float = 420.0
 var _last_parse_ms: float = 0.0
 var _scenarios: Dictionary = {}
 
+# Scripted demo timeline (BRIDGE_AUTOPILOT=1); drives the bridge hands-free for captures.
+# Times are in frames so Movie Maker mode (--write-movie) advances deterministically.
+var _autopilot_enabled: bool = false
+var _ap_frame: int = 0
+var _ap_index: int = 0
+var _ap_timeline: Array = []
+
 func _ready() -> void:
 	_scenarios = MissionScenarios.get_scenarios()
 	_library = OpenUIComponents.create_default_library()
@@ -44,6 +51,22 @@ func _ready() -> void:
 	_build_layout()
 	_update_ship_hud()
 	start_scenario("tactical", true)
+	if OS.get_environment("BRIDGE_AUTOPILOT") == "1":
+		_autopilot_enabled = true
+		var f := func(t: float) -> int: return int(round(t * 60.0))
+		_ap_timeline = [
+			[f.call(9.0), _ap_ship_command.bind("shield_flare", 95)],
+			[f.call(12.0), _ap_ship_command.bind("toggle_alert", true)],
+			[f.call(15.5), _ap_ship_command.bind("toggle_alert", false)],
+			[f.call(16.5), start_scenario.bind("trade", true)],
+			[f.call(24.5), start_scenario.bind("warp", true)],
+			[f.call(31.0), _ap_ship_command.bind("engage_warp", 7)],
+			[f.call(37.0), _ap_ship_command.bind("drop_warp", 0)],
+			[f.call(38.0), start_scenario.bind("diagnostics", true)],
+			[f.call(46.0), _ap_ship_command.bind("repair_sparks", 0)],
+			[f.call(49.0), _ap_ship_command.bind("shield_flare", 60)],
+			[f.call(55.0), get_tree().quit],
+		]
 
 func _build_layout() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -292,7 +315,15 @@ func render_partial_ratio(key: String, ratio: float) -> void:
 	_status_label.text = "STREAMING %d%%..." % int(round(ratio * 100.0)) if ratio < 0.999 else "STREAM COMPLETE"
 	_status_label.add_theme_color_override("font_color", OpenUITheme.ACCENT_AMBER if ratio < 0.999 else OpenUITheme.ACCENT_EMERALD)
 
+func _ap_ship_command(cmd: String, val) -> void:
+	_on_openui_action({"type": "ShipCommand", "params": {"command": cmd, "value": val}})
+
 func _process(delta: float) -> void:
+	if _autopilot_enabled:
+		while _ap_index < _ap_timeline.size() and _ap_frame >= _ap_timeline[_ap_index][0]:
+			_ap_timeline[_ap_index][1].call()
+			_ap_index += 1
+		_ap_frame += 1
 	if not _streaming:
 		return
 	_stream_accum += delta * _stream_chars_per_sec
